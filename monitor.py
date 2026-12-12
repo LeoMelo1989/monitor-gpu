@@ -167,4 +167,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    enviar_discord("Teste de Conexão", "Monitor AM5 ativo no GitHub!", "R$ 0,00", 0.0, "https://github.com/LeoMelo1989/monitor-gpu")
     main()
