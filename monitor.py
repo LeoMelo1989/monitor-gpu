@@ -6,19 +6,38 @@ import xml.etree.ElementTree as ET
 import requests
 
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
-PRECO_MAXIMO = 2200.00
 ARQUIVO_VISTOS = "vistos.txt"
 
+# Termos pesquisados nos agregadores (Pelando e Reddit r/hardwarebrasil)
 BUSCAS = [
-    "RTX 3060",
-    "RX 6750 XT",
-    "Arc B580",
+    "Ryzen 5 7600",
+    "B650",
+    "DDR5 6000",
 ]
 
-REGRAS_MODELO = [
-    {"nome": "RTX 3060 12GB", "incluir": ["3060", "12gb"], "excluir": ["8gb", "ti", "notebook", "pc gamer"]},
-    {"nome": "RX 6750 XT", "incluir": ["6750"], "excluir": ["notebook", "pc gamer"]},
-    {"nome": "Intel Arc B580", "incluir": ["b580"], "excluir": ["notebook", "pc gamer"]},
+# Regras e teto de preço individual por componente
+REGRAS_PRODUTOS = [
+    {
+        "nome": "Processador AMD Ryzen 5 7600 / 7600X",
+        "preco_maximo": 1350.00,
+        "incluir_todos": ["7600"],
+        "incluir_algum": ["ryzen", "amd", "am5"],
+        "excluir": ["pc gamer", "computador", "notebook", "rx 7600", "rtx", "placa de video"],
+    },
+    {
+        "nome": "Placa-mãe AM5 B650",
+        "preco_maximo": 950.00,
+        "incluir_todos": ["b650"],
+        "incluir_algum": ["placa", "asus", "msi", "gigabyte", "asrock", "am5", "ddr5"],
+        "excluir": ["pc gamer", "computador", "notebook", "processador"],
+    },
+    {
+        "nome": "Memória RAM DDR5 6000 MHz",
+        "preco_maximo": 1500.00,
+        "incluir_todos": ["ddr5", "6000"],
+        "incluir_algum": ["memoria", "memória", "ram", "gb", "corsair", "kingston", "xpg", "adata", "crucial", "lexar", "team"],
+        "excluir": ["notebook", "sodimm", "so-dimm", "pc gamer", "placa"],
+    },
 ]
 
 
@@ -42,29 +61,34 @@ def extrair_preco(texto: str) -> float | None:
         limpo = m.replace(".", "").replace(",", ".")
         try:
             valor = float(limpo)
-            if 700.0 <= valor <= 10000.0:
+            # Faixa plausível para peças individuais (evita confundir com parcelas)
+            if 350.0 <= valor <= 8000.0:
                 precos_validos.append(valor)
         except ValueError:
             continue
     return min(precos_validos) if precos_validos else None
 
 
-def identificar_modelo(titulo: str) -> str | None:
+def identificar_produto(titulo: str) -> dict | None:
     t = titulo.lower()
-    for regra in REGRAS_MODELO:
-        if all(p in t for p in regra["incluir"]) and not any(e in t for e in regra["excluir"]):
-            return regra["nome"]
+    for regra in REGRAS_PRODUTOS:
+        tem_todos = all(p in t for p in regra["incluir_todos"])
+        tem_algum = any(p in t for p in regra["incluir_algum"])
+        sem_excluidos = not any(e in t for e in regra["excluir"])
+        if tem_todos and tem_algum and sem_excluidos:
+            return regra
     return None
 
 
-def enviar_discord(modelo: str, titulo: str, preco_str: str, link: str) -> None:
+def enviar_discord(categoria: str, titulo: str, preco_str: str, teto: float, link: str) -> None:
     if not DISCORD_WEBHOOK_URL:
         return
+    teto_str = f"R$ {teto:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     payload = {
         "content": (
-            f"🚨 **Alerta de GPU 12GB ({modelo})**\n"
+            f"🚨 **Alerta Kit AM5 — {categoria}**\n"
             f"📌 **Oferta:** {titulo}\n"
-            f"💰 **Preço detectado:** {preco_str}\n"
+            f"💰 **Preço detectado:** {preco_str} *(teto: {teto_str})*\n"
             f"🔗 {link}"
         )
     }
@@ -74,7 +98,7 @@ def enviar_discord(modelo: str, titulo: str, preco_str: str, link: str) -> None:
 
 def buscar_feeds() -> list[dict]:
     ofertas = []
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; GPUMonitorBot/1.0)"}
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; AM5MonitorBot/1.0)"}
 
     for termo in BUSCAS:
         q = urllib.parse.quote(termo)
@@ -125,14 +149,16 @@ def main() -> None:
         if link in vistos:
             continue
 
-        modelo = identificar_modelo(oferta["titulo"])
-        if not modelo:
+        regra = identificar_produto(oferta["titulo"])
+        if not regra:
             continue
 
         preco = extrair_preco(oferta["texto"])
-        if preco is None or preco <= PRECO_MAXIMO:
+        teto = regra["preco_maximo"]
+
+        if preco is None or preco <= teto:
             preco_str = f"R$ {preco:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if preco else "Verificar no link"
-            enviar_discord(modelo, oferta["titulo"], preco_str, link)
+            enviar_discord(regra["nome"], oferta["titulo"], preco_str, teto, link)
             novos_vistos.add(link)
             time.sleep(1)
 
